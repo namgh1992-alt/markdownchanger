@@ -300,6 +300,7 @@ main{padding:6px 22px 40px 96px;max-width:1340px;margin:0 auto}
       <div class="body"><h3>그림 · 스캔</h3>
         <label class="opt"><input type="checkbox" id="oOcr" checked><span>글자 없는 쪽 글자 인식(OCR)<small>스캔한 PDF 쪽과 사진 파일의 글자를 읽어요. 처음 한 번 약 10MB를 내려받고, 느릴 수 있어요</small></span></label>
         <label class="opt"><input type="checkbox" id="oImg"><span>이미지도 추출<small>그림을 뽑아 .md와 함께 zip으로. 본문 제자리에 ![그림] 표시</small></span></label>
+        <label class="opt"><input type="checkbox" id="oImgSmart" checked><span>내용 있는 그림만<small>사진·도표·그래프만 남기고 아이콘, 장식선, 글자 그림, 단색 배경은 빼요</small></span></label>
         <label class="field">이미지 크기<select id="oImgSize"><option value="orig">원본 (PNG 등 그대로)</option><option value="mid" selected>보통 — 긴 변 1024px JPEG</option><option value="small">작게 — 긴 변 768px JPEG</option></select><small>작을수록 첨부할 때 토큰이 적게 들어요</small></label>
       </div>
     </div>
@@ -512,7 +513,7 @@ function pdfBlocks(d,idx,o,out){
     if(o.sep){out.push({t:'sep',n:pi+1,lab:'p'});block=null}
     if(unit.ocr){unit.blocks.forEach(b=>out.push(b));block=null;return}
     const p=pages[si];
-    const pim=o.img?((d.imgs&&d.imgs[pi])||[]).map((im,k)=>im&&{y:im.y,k}).filter(Boolean).sort((a,b)=>b.y-a.y):[];
+    const pim=o.img?((d.imgs&&d.imgs[pi])||[]).map((im,k)=>im&&!(o.imgSmart&&im.dec)&&{y:im.y,k}).filter(Boolean).sort((a,b)=>b.y-a.y):[];
     const flush=y=>{while(pim.length&&(y===null||pim[0].y>=y)){out.push({t:'img',u:pi,k:pim.shift().k});block=null}};
     if(!p.length)return flush(null);
     const minX=Math.min(...p.map(l=>l.x)),colEnd=new Map();p.forEach(l=>colEnd.set(l.col||0,Math.max(colEnd.get(l.col||0)||0,l.xEnd)));
@@ -602,7 +603,7 @@ function render(bs,d,o){
     else if(b.t==='p')s=escP(b.text);
     else if(b.t==='li')s='  '.repeat(b.ind||0)+(b.sym||!/^\d{1,2}[.)]\s/.test(b.text)?'- ':'')+b.text;
     else if(b.t==='sep')s='<!-- '+b.lab+b.n+' -->';
-    else if(b.t==='img'){const im=o.img&&d.imgs&&d.imgs[b.u]&&d.imgs[b.u][b.k];if(!im)continue;s='!['+im.name.split('/').pop()+']('+im.name+'.'+imgExt(im,o)+')'}
+    else if(b.t==='img'){const im=o.img&&d.imgs&&d.imgs[b.u]&&d.imgs[b.u][b.k];if(!im||(o.imgSmart&&im.dec))continue;s='!['+im.name.split('/').pop()+']('+im.name+'.'+imgExt(im,o)+')'}
     else if(b.t==='table'){
       const w=Math.max(...b.rows.map(r=>r.length));
       const rows=b.rows.map(r=>{const a=r.map(cellEsc);while(a.length<w)a.push('');return a});
@@ -614,6 +615,19 @@ function render(bs,d,o){
     md+=(md?(b.t==='li'&&last==='li'?'\n':'\n\n'):'')+s;last=b.t;
   }
   return md.replace(/\n{3,}/g,'\n\n').trim()+'\n';
+}
+
+/* ---- 그림 고르기: 내용 없는 그림(아이콘·장식·글자 그림·배경) 판별 ---- */
+function imgClass(m){
+  const W=m.dw||m.pw,H=m.dh||m.ph,asp=Math.max(W/H,H/W),af=m.areaFrac||0;
+  if(m.pw<80||m.ph<80)return'작은 그림';
+  if(m.dw&&m.dh&&m.dw<72&&m.dh<72)return'아이콘';
+  if(asp>=6)return'선·띠';
+  if(m.transp>0.8)return'도형';
+  if(m.std<8)return'단색 배경';
+  if(m.colors<=4&&(af<0.08||asp>3))return'글자·아이콘';
+  if(af>0.85&&m.pageText)return'쪽 배경';
+  return null;
 }
 
 /* ---- 중복 빼기 ---- */
@@ -699,15 +713,15 @@ async function parseDocx(z,DP){
   const sty=new Map(),S=await xmlOf(z,'word/styles.xml',DP);
   if(S)desc(S,'style').forEach(s=>sty.set(at(s,'styleId'),at(kid(s,'name'),'val')||''));
   const blocks=[],refs=[];
-  const img=p=>{blocks.push({t:'img',u:0,k:refs.length});refs.push(p)};
+  const img=(p,el)=>{let a=el;while(a&&a.localName!=='inline'&&a.localName!=='anchor')a=a.parentNode;const ex=kid(a,'extent');blocks.push({t:'img',u:0,k:refs.length});refs.push({p,dw:ex?+at(ex,'cx')/12700:0,dh:ex?+at(ex,'cy')/12700:0})};
   const para=p=>{
     const pPr=kid(p,'pPr');
     const sid=at(kid(pPr,'pStyle'),'val')||'',sn=(sty.get(sid)||sid).toLowerCase();
     let lvl=0;const m=sn.match(/heading\s*(\d)|제목\s*(\d)/);
     if(m)lvl=+(m[1]||m[2]);else if(/^(title|제목)$/.test(sn))lvl=1;
     const ol=at(kid(pPr,'outlineLvl'),'val');if(!lvl&&ol!==null&&+ol<9)lvl=+ol+1;
-    desc(p,'blip').forEach(b=>{const id=at(b,'embed');if(id&&rels.has(id))img(rels.get(id))});
-    desc(p,'imagedata').forEach(b=>{const id=at(b,'id');if(id&&rels.has(id))img(rels.get(id))});
+    desc(p,'blip').forEach(b=>{const id=at(b,'embed');if(id&&rels.has(id))img(rels.get(id),b)});
+    desc(p,'imagedata').forEach(b=>{const id=at(b,'id');if(id&&rels.has(id))img(rels.get(id),null)});
     let t='',allB=true,any=false;
     for(const r of desc(p,'r')){
       const bEl=kid(kid(r,'rPr'),'b'),bold=!!bEl&&!/^(0|false)$/.test(at(bEl,'val')||'');
@@ -725,11 +739,11 @@ async function parseDocx(z,DP){
   };
   const table=tb=>{
     tableBlock(blocks,kids(tb,'tr').map(tr=>kids(tr,'tc').map(tc=>clean(desc(tc,'t').map(x=>x.textContent).join(' ')))));
-    desc(tb,'blip').forEach(b=>{const id=at(b,'embed');if(id&&rels.has(id))img(rels.get(id))});
+    desc(tb,'blip').forEach(b=>{const id=at(b,'embed');if(id&&rels.has(id))img(rels.get(id),b)});
   };
   const walk=ns=>{for(const n of ns){if(n.localName==='p')para(n);else if(n.localName==='tbl')table(n);else if(n.localName==='sdt')walk(kid(n,'sdtContent')?.children||[])}};
   walk(desc(X,'body')[0]?.children||[]);
-  return{units:[{blocks}],refs:[refs],label:''};
+  return{units:[{blocks}],refs:[refs],label:'',pageW:595,pageH:842};
 }
 
 async function parsePptx(z,DP){
@@ -757,7 +771,7 @@ async function parsePptx(z,DP){
         if(/title|ctrTitle/i.test(type)&&!title){title=paras.map(p=>p.t).join(' ');continue}
         body.push({kind:'txt',paras});
       }else if(n.localName==='pic'){
-        desc(n,'blip').forEach(b=>{const id=at(b,'embed');if(id&&rels.has(id))body.push({kind:'img',path:rels.get(id)})});
+        const ex=desc(n,'ext')[0];desc(n,'blip').forEach(b=>{const id=at(b,'embed');if(id&&rels.has(id))body.push({kind:'img',path:rels.get(id),dw:ex?+at(ex,'cx')/12700:0,dh:ex?+at(ex,'cy')/12700:0})});
       }else{
         const tb=desc(n,'tbl')[0];
         if(tb)body.push({kind:'tbl',rows:desc(tb,'tr').map(tr=>desc(tr,'tc').map(tc=>clean(desc(tc,'t').map(x=>x.textContent).join(' '))))});
@@ -768,13 +782,14 @@ async function parsePptx(z,DP){
       if(b.kind==='txt'){
         if(b.paras.length===1)pushText(blocks,b.paras[0].t);
         else b.paras.forEach(p=>blocks.push({t:'li',text:p.t.replace(BUL,''),ind:Math.min(p.l,3),sym:true}));
-      }else if(b.kind==='img'){blocks.push({t:'img',u,k:refs.length});refs.push(b.path)}
+      }else if(b.kind==='img'){blocks.push({t:'img',u,k:refs.length});refs.push({p:b.path,dw:b.dw,dh:b.dh})}
       else tableBlock(blocks,b.rows);
     }
     units.push({blocks});refsAll.push(refs);
   }
   if(!units.length)throw{user:'슬라이드를 찾지 못했습니다.'};
-  return{units,refs:refsAll,label:'슬라이드 '};
+  const sz=P&&desc(P,'sldSz')[0];
+  return{units,refs:refsAll,label:'슬라이드 ',pageW:sz?+at(sz,'cx')/12700:720,pageH:sz?+at(sz,'cy')/12700:405};
 }
 
 async function parseHwpx(z,DP){
@@ -789,10 +804,10 @@ async function parseHwpx(z,DP){
   for(const path of secs){
     const X=await xmlOf(z,path,DP);if(!X)continue;
     const u=units.length,blocks=[],refs=[];
-    const img=href=>{blocks.push({t:'img',u,k:refs.length});refs.push(href)};
+    const img=(href,pc)=>{const sz=desc(pc,'curSz')[0]||desc(pc,'sz')[0];blocks.push({t:'img',u,k:refs.length});refs.push({p:href,dw:sz?+at(sz,'width')/100:0,dh:sz?+at(sz,'height')/100:0})};
     const table=tb=>{
       tableBlock(blocks,kids(tb,'tr').map(tr=>kids(tr,'tc').map(tc=>clean(desc(tc,'t').map(tText).join(' ')))));
-      desc(tb,'pic').forEach(pc=>{const r=at(desc(pc,'img')[0],'binaryItemIDRef');if(man.has(r))img(man.get(r))});
+      desc(tb,'pic').forEach(pc=>{const r=at(desc(pc,'img')[0],'binaryItemIDRef');if(man.has(r))img(man.get(r),pc)});
     };
     const para=(p,depth)=>{
       const sn=sty.get(at(p,'styleIDRef'))||'';
@@ -804,7 +819,7 @@ async function parseHwpx(z,DP){
         const ln=c.localName;
         if(ln==='t')t+=tText(c);
         else if(ln==='tbl'){flush();table(c)}
-        else if(ln==='pic'){const r=at(desc(c,'img')[0],'binaryItemIDRef');if(man.has(r)){flush();img(man.get(r))}}
+        else if(ln==='pic'){const r=at(desc(c,'img')[0],'binaryItemIDRef');if(man.has(r)){flush();img(man.get(r),c)}}
         else if(ln==='ctrl'||ln==='secPr'||ln==='equation')continue;
         else{const subs=desc(c,'subList');if(subs.length){flush();subs.forEach(sl=>kids(sl,'p').forEach(pp=>para(pp,depth+1)))}}
       }
@@ -813,7 +828,7 @@ async function parseHwpx(z,DP){
     kids(X.documentElement,'p').forEach(p=>para(p,0));
     units.push({blocks});refsAll.push(refs);
   }
-  return{units,refs:refsAll,label:'구역 '};
+  return{units,refs:refsAll,label:'구역 ',pageW:595,pageH:842};
 }
 /* ================= ENGINE END ================= */
 
@@ -822,8 +837,8 @@ const docs=[];let cur=-1,dlNs=null,gen=0,ocrW=null,ocrLoading=null;
 const fmt=n=>Math.round(n).toLocaleString('ko-KR');
 const base=n=>n.replace(/\.[^.]+$/,'');
 const okDocs=()=>docs.filter(d=>!d.busy&&!d.err);
-const OPT_IDS=['oHead','oHF','oPN','oJoin','oTable','oCompact','oDedupe','oSep','oRange','oSplit','oOcr','oImg','oImgSize'];
-const opt=()=>({head:$('oHead').checked,hf:$('oHF').checked,pn:$('oPN').checked,join:$('oJoin').checked,table:$('oTable').checked,compact:$('oCompact').checked,dedupe:$('oDedupe').checked,sep:$('oSep').checked,range:$('oRange').value.trim(),split:+$('oSplit').value,ocr:$('oOcr').checked,img:$('oImg').checked,imgSize:$('oImgSize').value});
+const OPT_IDS=['oHead','oHF','oPN','oJoin','oTable','oCompact','oDedupe','oSep','oRange','oSplit','oOcr','oImg','oImgSmart','oImgSize'];
+const opt=()=>({head:$('oHead').checked,hf:$('oHF').checked,pn:$('oPN').checked,join:$('oJoin').checked,table:$('oTable').checked,compact:$('oCompact').checked,dedupe:$('oDedupe').checked,sep:$('oSep').checked,range:$('oRange').value.trim(),split:+$('oSplit').value,ocr:$('oOcr').checked,img:$('oImg').checked,imgSmart:$('oImgSmart').checked,imgSize:$('oImgSize').value});
 const KIND_C={pdf:'#e86a6a',hwpx:'#4b8df8',docx:'#5cb8e6',pptx:'#f0a04b',image:'#9a7cf0',hwp:'#4b8df8'};
 const KIND_N={pdf:'PDF',hwpx:'한글',docx:'워드',pptx:'PPT',image:'사진',hwp:'한글(HWP)'};
 const UNIT_N={pdf:'쪽',pptx:'슬라이드',hwpx:'구역',docx:'문서',image:'장'};
@@ -834,7 +849,7 @@ const DEF={};OPT_IDS.forEach(id=>{const e=$(id);DEF[id]=e.type==='checkbox'?e.ch
 function saveOpts(){try{const s={};OPT_IDS.forEach(id=>{const e=$(id);s[id]=e.type==='checkbox'?e.checked:e.value});localStorage.setItem('ontu-md-opts',JSON.stringify(s))}catch{}}
 try{const s=JSON.parse(localStorage.getItem('ontu-md-opts')||'null');if(s)OPT_IDS.forEach(id=>{if(id in s){const e=$(id);if(e.type==='checkbox')e.checked=!!s[id];else e.value=s[id]}})}catch{}
 try{const b=localStorage.getItem('ontu-md-bg');if(b)document.documentElement.style.setProperty('--bgimg','url("'+b+'")')}catch{}
-$('oImgSize').disabled=!$('oImg').checked;
+$('oImgSize').disabled=$('oImgSmart').disabled=!$('oImg').checked;
 
 /* ---------- 화면 전환 ---------- */
 function view(v){
@@ -904,6 +919,18 @@ const getObj=(page,id)=>new Promise(r=>{
   const t=setTimeout(()=>r(null),5000);
   try{store.get(id,o=>{clearTimeout(t);r(o)})}catch{clearTimeout(t);r(null)}
 });
+function pixStats(src){
+  const c=document.createElement('canvas');c.width=c.height=48;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,48,48);
+  const d=x.getImageData(0,0,48,48).data,bins=new Map();let n=0,t=0,s=0,s2=0;
+  for(let i=0;i<d.length;i+=4){
+    if(d[i+3]<32){t++;continue}
+    n++;const L=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];s+=L;s2+=L*L;
+    const k=(d[i]>>5)<<6|(d[i+1]>>5)<<3|(d[i+2]>>5);bins.set(k,(bins.get(k)||0)+1);
+  }
+  const mean=n?s/n:0;let colors=0;bins.forEach(v=>{if(v>=n*0.01)colors++});
+  return{std:n?Math.sqrt(Math.max(0,s2/n-mean*mean)):0,colors,transp:t/(d.length/4)};
+}
 async function pdfImgToBlob(img){
   let c=document.createElement('canvas');c.width=img.width;c.height=img.height;
   const x=c.getContext('2d');
@@ -916,12 +943,13 @@ async function pdfImgToBlob(img){
     else return null;
     x.putImageData(id,0,0);
   }else return null;
+  const st=pixStats(c),pw=c.width,ph=c.height;
   const m=Math.max(c.width,c.height);
   if(m>1568){const k=1568/m,c2=document.createElement('canvas');c2.width=Math.round(c.width*k);c2.height=Math.round(c.height*k);c2.getContext('2d').drawImage(c,0,0,c2.width,c2.height);c=c2}
-  return new Promise(r=>c.toBlob(b=>r(b?{blob:b,w:c.width,h:c.height,ext:'png'}:null),'image/png'));
+  return new Promise(r=>c.toBlob(b=>r(b?{blob:b,w:c.width,h:c.height,ext:'png',st,pw,ph}:null),'image/png'));
 }
-async function pageImages(page,ops){
-  const O=pdfjsLib.OPS,U=pdfjsLib.Util;
+async function pageImages(page,ops,pageText){
+  const O=pdfjsLib.OPS,U=pdfjsLib.Util,vp=page.getViewport({scale:1}),pageA=vp.width*vp.height;
   let ctm=[1,0,0,1,0,0];const st=[],found=[];
   for(let i=0;i<ops.fnArray.length;i++){
     const f=ops.fnArray[i],a=ops.argsArray[i];
@@ -932,16 +960,16 @@ async function pageImages(page,ops){
     else if(f===O.paintFormXObjectEnd)ctm=st.pop()||ctm;
     else if(f===O.paintImageXObject||f===O.paintInlineImageXObject){
       if(Math.hypot(ctm[0],ctm[1])<30||Math.hypot(ctm[2],ctm[3])<30)continue;
-      found.push({y:Math.max(ctm[5],ctm[5]+ctm[3],ctm[5]+ctm[1]),obj:f===O.paintInlineImageXObject?a[0]:null,id:f===O.paintImageXObject?a[0]:null});
+      found.push({dw:Math.hypot(ctm[0],ctm[1]),dh:Math.hypot(ctm[2],ctm[3]),y:Math.max(ctm[5],ctm[5]+ctm[3],ctm[5]+ctm[1]),obj:f===O.paintInlineImageXObject?a[0]:null,id:f===O.paintImageXObject?a[0]:null});
     }
   }
   const res=[];
   for(const it of found){
     try{
       const img=it.obj||await getObj(page,it.id);
-      if(!img||img.width<40||img.height<40)continue;
+      if(!img||img.width<16||img.height<16)continue;
       const b=await pdfImgToBlob(img);
-      if(b)res.push({y:it.y,...b,key:b.w+'x'+b.h+':'+b.blob.size});
+      if(b)res.push({y:it.y,...b,key:b.w+'x'+b.h+':'+b.blob.size,dec:imgClass({pw:b.pw,ph:b.ph,dw:it.dw,dh:it.dh,areaFrac:it.dw*it.dh/pageA,pageText,...b.st})});
     }catch{}
   }
   return res;
@@ -965,14 +993,16 @@ async function officeImgs(d,g){
   const raw=[];
   for(const refs of d.refs||[]){
     const row=[];
-    for(const path of refs){
+    for(const ref of refs){
       check(g);
+      const path=ref.p||ref;
       try{
         const f=d.zip.file(path),ext=(path.match(/\.([^.]+)$/)||[])[1]?.toLowerCase()||'';
         if(!f||!/^(png|jpe?g|gif|bmp|webp)$/.test(ext)){row.push(null);continue}
         const blob=await f.async('blob'),bm=await createImageBitmap(blob);
-        if(bm.width<40||bm.height<40){row.push(null);continue}
-        row.push({blob,w:bm.width,h:bm.height,ext:ext==='jpeg'?'jpg':ext,key:path});bm.close&&bm.close();
+        if(bm.width<16||bm.height<16){row.push(null);continue}
+        const st=pixStats(bm),pA=(d.pageW||595)*(d.pageH||842);
+        row.push({blob,w:bm.width,h:bm.height,ext:ext==='jpeg'?'jpg':ext,key:path,dec:imgClass({pw:bm.width,ph:bm.height,dw:ref.dw||0,dh:ref.dh||0,areaFrac:ref.dw&&ref.dh?ref.dw*ref.dh/pA:0.3,pageText:false,...st})});bm.close&&bm.close();
       }catch{row.push(null)}
     }
     raw.push(row);
@@ -984,7 +1014,7 @@ async function pdfImgsLater(d,g){
   for(let n=1;n<=pdf.numPages;n++){
     check(g);setStatus(d.name+' 이미지 뽑는 중… '+n+' / '+pdf.numPages+'쪽');
     const page=await pdf.getPage(n);
-    raw.push(d.units[n-1]&&d.units[n-1].ocr?[]:await pageImages(page,await page.getOperatorList()));
+    raw.push(d.units[n-1]&&d.units[n-1].ocr?[]:await pageImages(page,await page.getOperatorList(),(d.units[n-1]?.lines||[]).length>3));
     page.cleanup();
   }
   pdf.destroy();finalizeImgs(d,raw);
@@ -998,7 +1028,8 @@ async function encodeImg(im,o){
   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(bm,0,0,w,h);
   return new Promise(r=>c.toBlob(r,'image/jpeg',o.imgSize==='small'?0.8:0.85));
 }
-const imgsOf=(list,o)=>o.img?list.flatMap(d=>{const idx=new Set(pickRange(o.range,d.units.length));return(d.imgs||[]).flatMap((row,u)=>idx.has(u)?row.filter(Boolean):[])}):[];
+const imgsOf=(list,o)=>o.img?list.flatMap(d=>{const idx=new Set(pickRange(o.range,d.units.length));return(d.imgs||[]).flatMap((row,u)=>idx.has(u)?row.filter(im=>im&&!(o.imgSmart&&im.dec)):[])}):[];
+const decOf=(list,o)=>o.img&&o.imgSmart?list.reduce((a,d)=>{const idx=new Set(pickRange(o.range,d.units.length));return a+(d.imgs||[]).reduce((b,row,u)=>b+(idx.has(u)?row.filter(im=>im&&im.dec).length:0),0)},0):0;
 const imgTok=(list,o)=>imgsOf(list,o).reduce((a,i)=>{const[w,h]=scaled(i.w,i.h,o);return a+Math.min(1600,Math.ceil(w/28)*Math.ceil(h/28))},0);
 
 /* ---------- 파일 읽기 ---------- */
@@ -1020,7 +1051,7 @@ async function load(d){
         if(pd.cols)d.cols=(d.cols||0)+1;
         d.units.push(unit);
         d.raw+=(unit.ocr?unit.blocks.map(b=>b.text||'').join('\n'):pd.lines.map(l=>l.text).join('\n'))+'\n';
-        if(o.img)raw.push(unit.ocr?[]:await pageImages(page,pd.ops));
+        if(o.img)raw.push(unit.ocr?[]:await pageImages(page,pd.ops,pd.lines.length>3));
         d.done=n;page.cleanup();
         tick(d);
       }
@@ -1038,7 +1069,7 @@ async function load(d){
       let z;try{z=await JSZip.loadAsync(d.file)}catch{throw{user:'파일을 열 수 없습니다. 암호가 걸려 있거나 손상된 파일일 수 있어요.'}}
       check(g);
       const r=d.kind==='docx'?await parseDocx(z,DOMParser):d.kind==='pptx'?await parsePptx(z,DOMParser):await parseHwpx(z,DOMParser);
-      d.zip=z;d.units=r.units;d.refs=r.refs;d.unitLabel=r.label;d.total=d.done=r.units.length;
+      d.zip=z;d.units=r.units;d.refs=r.refs;d.pageW=r.pageW;d.pageH=r.pageH;d.unitLabel=r.label;d.total=d.done=r.units.length;
       d.raw=r.units.flatMap(u=>u.blocks.map(b=>b.text||(b.rows?b.rows.flat().join(' '):''))).join('\n');
       if(o.img)await officeImgs(d,g);
     }
@@ -1146,6 +1177,7 @@ function refresh(light){
     const ocrN=done.reduce((a,d)=>a+(d.ocrN||0),0);if(ocrN)notes.push(ocrN+(cur==='all'?'곳':'쪽')+'은 글자 인식(OCR)으로 읽었어요. 정확도를 한 번 확인하세요.');
     const low=done.reduce((a,d)=>a+d.units.filter(u=>u.low&&!u.ocr).length,0);if(low)notes.push('글자가 없는 쪽이 '+low+'개 있어요. 옵션에서 ‘글자 인식’을 켜면 읽을 수 있어요.');
     if(done.some(d=>d.ocrFail))notes.push('글자 인식에 실패한 쪽이 있어요.');
+    const decN=decOf(done,o);if(decN)notes.push('아이콘·장식 그림 '+decN+'개는 뺐어요.');
     const dupN=done.reduce((a,d)=>a+(d.dupN||0),0);if(o.dedupe&&dupN)notes.push('중복 내용 '+dupN+'곳을 뺐어요.');
     const cols=done.reduce((a,d)=>a+(d.cols||0),0);if(cols)notes.push(cols+'쪽은 2단 편집으로 보고 단을 나눠 읽었어요.');
     if(o.range&&done.some(d=>d.units.length>1))notes.push('쪽 범위 “'+o.range+'” 적용 중');
@@ -1301,7 +1333,7 @@ $('dStop').addEventListener('click',()=>{
 let rT=0;
 async function onOpt(id){
   saveOpts();
-  $('oImgSize').disabled=!$('oImg').checked;
+  $('oImgSize').disabled=$('oImgSmart').disabled=!$('oImg').checked;
   const g=gen;
   if(id==='oImg'&&$('oImg').checked){
     for(const d of okDocs())if(!d.imgDone){try{if(d.kind==='pdf')await pdfImgsLater(d,g);else if(d.zip)await officeImgs(d,g)}catch(e){if(e===CANCEL)return}}
