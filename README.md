@@ -1,4 +1,4 @@
-# 온투의 PDF → 마크다운 변환기
+# PDF → 마크다운 변환기
 
 PDF·한글(HWPX)·워드·파워포인트·사진을 마크다운(.md)으로 바꿔 AI(Claude 등)에 넣을 때 **토큰 사용량을 줄여 주는** 웹 도구입니다.
 AI를 쓰지 않고 브라우저 안에서만 동작하며, 파일은 어디에도 업로드되지 않습니다.
@@ -66,6 +66,3 @@ Claude에 PDF를 그대로 첨부하면 쪽마다 **이미지 + 추출한 글자
 [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0) · [Tesseract.js](https://github.com/naptha/tesseract.js) (Apache-2.0) ·
 [JSZip](https://github.com/Stuk/jszip) (MIT) · [marked](https://github.com/markedjs/marked) (MIT) · [DOMPurify](https://github.com/cure53/DOMPurify) (Apache-2.0/MPL-2.0)
 
----
-
-Copyright by 온투
