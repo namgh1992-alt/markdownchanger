@@ -71,7 +71,7 @@ button{cursor:pointer}
 <header class="top">
   <div class="side">
     <button class="ib" id="addBtn" aria-label="파일 추가"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-    <button class="ib hide" id="clearBtn" aria-label="모두 지우기"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+    <button class="ib hide" id="clearBtn" aria-label="파일 모두 빼기"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
   </div>
   <nav class="tabs" role="tablist" aria-label="화면">
     <button role="tab" data-view="home" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>변환</button>
@@ -223,7 +223,7 @@ main{padding:6px 22px 40px 96px;max-width:1340px;margin:0 auto}
       </div>
     </div>
     <aside class="pane glass">
-      <div class="phead"><div><h2>파일</h2><div class="sub" id="fileSub">아직 없음</div></div><button class="mini" id="addBtn2" style="margin-left:auto">+ 추가</button></div>
+      <div class="phead"><div><h2>파일</h2><div class="sub" id="fileSub">아직 없음</div></div><div style="margin-left:auto;display:flex;gap:6px"><button class="mini" id="clearBtn2" hidden>모두 빼기</button><button class="mini" id="addBtn2">+ 추가</button></div></div>
       <div class="files" id="files"><p class="hint">넣은 파일이 여기에 표시돼요. 눌러서 하나씩 볼 수 있어요.</p></div>
     </aside>
   </div>
@@ -1070,6 +1070,7 @@ function setStatus(t,err){$('status').textContent=t;$('status').className='statu
 function showEmpty(empty){$('emptyBox').hidden=!empty;$('resBox').hidden=empty}
 function renderFiles(){
   const f=$('files');f.textContent='';
+  $('clearBtn2').hidden=!docs.length;
   $('fileSub').textContent=docs.length?docs.length+'개 · '+okDocs().length+'개 완료':'아직 없음';
   if(!docs.length){f.innerHTML='<p class="hint">넣은 파일이 여기에 표시돼요. 눌러서 하나씩 볼 수 있어요.</p>';return}
   const item=(key,name,meta,c,removable)=>{
@@ -1332,7 +1333,8 @@ $('out').addEventListener('input',()=>renderParts());
 const pick=()=>$('file').click();
 ['addBtn','addBtn2','dAdd'].forEach(id=>$(id).addEventListener('click',pick));
 $('file').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
-$('clearBtn').addEventListener('click',()=>{if(!docs.length)return;gen++;if(ocrW){try{ocrW.terminate()}catch{}ocrW=null}docs.forEach(d=>(d.imgs||[]).flat().forEach(im=>im&&im.url&&URL.revokeObjectURL(im.url)));docs.length=0;cur=-1;refresh();setStatus('')});
+function clearAll(){if(!docs.length)return;gen++;if(ocrW){try{ocrW.terminate()}catch{}ocrW=null}ocrTick=null;docs.forEach(d=>(d.imgs||[]).flat().forEach(im=>im&&im.url&&URL.revokeObjectURL(im.url)));docs.length=0;cur=-1;refresh();setStatus('')}
+$('clearBtn').addEventListener('click',clearAll);$('clearBtn2').addEventListener('click',clearAll);
 let dragN=0;
 document.addEventListener('dragenter',e=>{e.preventDefault();dragN++;document.body.classList.add('dragging')});
 document.addEventListener('dragleave',()=>{if(--dragN<=0){dragN=0;document.body.classList.remove('dragging')}});
