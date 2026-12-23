@@ -307,6 +307,7 @@ main{padding:6px 22px 40px 96px;max-width:1340px;margin:0 auto}
     <div class="card glass" style="--cc:#c4555a">
       <div class="cov"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>설정</span></div>
       <div class="body"><h3>화면 · 설정</h3>
+        <label class="opt" style="margin-bottom:8px"><input type="checkbox" id="oNotify" checked><span>끝나면 알려 주기<small>다른 탭이나 창에 가 있는 동안 변환이 끝나면 소리와 알림창으로 알려요</small></span></label>
         <p class="hint" style="margin:4px 0 10px">배경 사진을 내 사진으로 바꾸거나, 옵션을 처음 상태로 되돌릴 수 있어요.</p>
         <div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn" id="bgBtn2">배경 사진 바꾸기</button><button class="btn" id="bgReset">기본 배경</button><button class="btn" id="optReset">옵션 초기화</button></div>
       </div>
@@ -337,6 +338,7 @@ main{padding:6px 22px 40px 96px;max-width:1340px;margin:0 auto}
       <li>예전 한글 형식(<b>.hwp</b>)은 한글에서 ‘다른 이름으로 저장 → HWPX’ 후 넣어 주세요.</li>
       <li>글자 인식(OCR)은 정확하지 않을 수 있어요. 결과를 한 번 확인하세요.</li>
       <li>2단 편집은 자동으로 단을 나눠 읽지만, 복잡한 배치는 순서가 흐트러질 수 있어요.</li>
+      <li>변환 중에 <b>다른 탭이나 창으로 가도 계속 진행</b>돼요. 끝나면 소리와 알림으로 알려 줘요.</li>
       <li>토큰 수는 글자 수로 계산한 대략적인 추정치예요.</li></ul></div>
   </div>
 </section>
@@ -837,7 +839,7 @@ const docs=[];let cur=-1,dlNs=null,gen=0,ocrW=null,ocrLoading=null;
 const fmt=n=>Math.round(n).toLocaleString('ko-KR');
 const base=n=>n.replace(/\.[^.]+$/,'');
 const okDocs=()=>docs.filter(d=>!d.busy&&!d.err);
-const OPT_IDS=['oHead','oHF','oPN','oJoin','oTable','oCompact','oDedupe','oSep','oRange','oSplit','oOcr','oImg','oImgSmart','oImgSize'];
+const OPT_IDS=['oHead','oHF','oPN','oJoin','oTable','oCompact','oDedupe','oSep','oRange','oSplit','oOcr','oImg','oImgSmart','oImgSize','oNotify'];
 const opt=()=>({head:$('oHead').checked,hf:$('oHF').checked,pn:$('oPN').checked,join:$('oJoin').checked,table:$('oTable').checked,compact:$('oCompact').checked,dedupe:$('oDedupe').checked,sep:$('oSep').checked,range:$('oRange').value.trim(),split:+$('oSplit').value,ocr:$('oOcr').checked,img:$('oImg').checked,imgSmart:$('oImgSmart').checked,imgSize:$('oImgSize').value});
 const KIND_C={pdf:'#e86a6a',hwpx:'#4b8df8',docx:'#5cb8e6',pptx:'#f0a04b',image:'#9a7cf0',hwp:'#4b8df8'};
 const KIND_N={pdf:'PDF',hwpx:'한글',docx:'워드',pptx:'PPT',image:'사진',hwp:'한글(HWP)'};
@@ -904,7 +906,8 @@ async function ocrPdfPage(page,label,g){
   const vp0=page.getViewport({scale:1}),sc=Math.min(3,2200/Math.max(vp0.width,vp0.height)),vp=page.getViewport({scale:sc});
   const c=document.createElement('canvas');c.width=Math.ceil(vp.width);c.height=Math.ceil(vp.height);
   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
-  await page.render({canvasContext:x,viewport:vp}).promise;
+  /* intent:'print' = requestAnimationFrame을 쓰지 않아 백그라운드 탭에서도 멈추지 않음 */
+  await page.render({canvasContext:x,viewport:vp,intent:'print'}).promise;
   return ocrCanvas(c,label,g);
 }
 
@@ -1141,6 +1144,7 @@ function buildMd(o){
 }
 const PART_RE=/<!-- ── \d+\/\d+부 ── -->/;
 function refresh(light){
+  busyState();
   const busy=docs.some(d=>d.busy);
   $('dStop').hidden=!busy;
   renderFiles();
@@ -1153,7 +1157,7 @@ function refresh(light){
   if(left.length){
     const now=left[0],fin=list.length-left.length;
     $('prog').hidden=false;$('progBar').style.width=((fin+(now.total?now.done/now.total:0))/list.length*100)+'%';
-    if(!ocrTick)setStatus((list.length>1?list.length+'개 중 '+fin+'개 완료 · ':'')+now.name+' 읽는 중… '+now.done+' / '+(now.total||'?')+(UNIT_N[now.kind]||''));
+    if(!ocrTick)setStatus((list.length>1?list.length+'개 중 '+fin+'개 완료 · ':'')+now.name+' 읽는 중… '+now.done+' / '+(now.total||'?')+(UNIT_N[now.kind]||'')+' · 다른 탭에 가 있어도 계속돼요');
     $('resTag').textContent='처리 중';$('resTag').className='tag';
     if(light&&!done.length)return;
   }else $('prog').hidden=true;
@@ -1333,6 +1337,10 @@ $('dStop').addEventListener('click',()=>{
 let rT=0;
 async function onOpt(id){
   saveOpts();
+  if(id==='oNotify'&&$('oNotify').checked)askNotify();
+  bgJobs++;try{await onOptRun(id)}finally{bgJobs--;refresh()}
+}
+async function onOptRun(id){
   $('oImgSize').disabled=$('oImgSmart').disabled=!$('oImg').checked;
   const g=gen;
   if(id==='oImg'&&$('oImg').checked){
@@ -1362,7 +1370,7 @@ $('optReset').addEventListener('click',()=>{OPT_IDS.forEach(id=>{const e=$(id);i
 $('out').addEventListener('input',()=>renderParts());
 
 /* ---------- 파일 넣기 ---------- */
-const pick=()=>$('file').click();
+const pick=()=>{ensureAudio();askNotify();$('file').click()};
 ['addBtn','addBtn2','dAdd'].forEach(id=>$(id).addEventListener('click',pick));
 $('file').addEventListener('change',e=>{addFiles(e.target.files);e.target.value=''});
 function clearAll(){if(!docs.length)return;gen++;if(ocrW){try{ocrW.terminate()}catch{}ocrW=null}ocrTick=null;docs.forEach(d=>(d.imgs||[]).flat().forEach(im=>im&&im.url&&URL.revokeObjectURL(im.url)));docs.length=0;cur=-1;refresh();setStatus('')}
@@ -1371,7 +1379,7 @@ let dragN=0;
 document.addEventListener('dragenter',e=>{e.preventDefault();dragN++;document.body.classList.add('dragging')});
 document.addEventListener('dragleave',()=>{if(--dragN<=0){dragN=0;document.body.classList.remove('dragging')}});
 document.addEventListener('dragover',e=>e.preventDefault());
-document.addEventListener('drop',e=>{e.preventDefault();dragN=0;document.body.classList.remove('dragging');if(e.dataTransfer&&e.dataTransfer.files.length)addFiles(e.dataTransfer.files)});
+document.addEventListener('drop',e=>{e.preventDefault();ensureAudio();askNotify();dragN=0;document.body.classList.remove('dragging');if(e.dataTransfer&&e.dataTransfer.files.length)addFiles(e.dataTransfer.files)});
 $('dOpts').addEventListener('click',()=>view($('v-opts').hidden?'opts':'home'));
 
 /* ---------- 배경 ---------- */
@@ -1388,6 +1396,48 @@ $('bgFile').addEventListener('change',async e=>{
   }catch{setStatus('이 사진은 배경으로 쓸 수 없어요.',true)}
 });
 $('bgReset').addEventListener('click',()=>{document.documentElement.style.setProperty('--bgimg','none');try{localStorage.removeItem('ontu-md-bg')}catch{}});
+
+/* ---------- 백그라운드 진행 ---------- */
+/* 작업 중에는 Web Lock을 쥐고 있어 브라우저가 탭을 얼리지(freeze) 않게 하고,
+   탭 제목에 진행 상황을 표시하며, 끝나면 소리·알림으로 알린다. */
+const TITLE=document.title;
+let lockRel=null,batchT=0,audio=null,bgJobs=0,doneFlag=false,asked=false;
+function ensureAudio(){try{if(!audio){const AC=window.AudioContext||window.webkitAudioContext;if(AC)audio=new AC()}if(audio&&audio.state==='suspended')audio.resume()}catch{}}
+function askNotify(){
+  if(asked||!$('oNotify').checked)return;asked=true;
+  try{if(window.Notification&&Notification.permission==='default')Promise.resolve(Notification.requestPermission()).catch(()=>{})}catch{}
+}
+function beep(){
+  try{
+    if(!audio)return;const t=audio.currentTime+0.05;
+    [[880,0],[1175,0.18]].forEach(([f,dt])=>{const o=audio.createOscillator(),g=audio.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0.0001,t+dt);g.gain.exponentialRampToValueAtTime(0.25,t+dt+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t+dt+0.35);o.connect(g);g.connect(audio.destination);o.start(t+dt);o.stop(t+dt+0.4)});
+  }catch{}
+}
+function holdAwake(){
+  if(lockRel||!(navigator.locks&&navigator.locks.request))return;
+  try{navigator.locks.request('md-busy-'+Math.random().toString(36).slice(2),()=>new Promise(r=>{lockRel=r})).catch(()=>{lockRel=null})}catch{}
+}
+function releaseAwake(){if(lockRel){const r=lockRel;lockRel=null;r()}}
+function busyState(){
+  const busy=docs.some(d=>d.busy)||bgJobs>0;
+  if(busy){
+    holdAwake();if(!batchT)batchT=Date.now();
+    document.title='('+docs.filter(d=>!d.busy).length+'/'+docs.length+') 변환 중 · '+TITLE;
+  }else{
+    releaseAwake();
+    if(batchT){batchT=0;finished()}
+    if(!doneFlag)document.title=TITLE;
+  }
+}
+function finished(){
+  if(!document.hidden)return;
+  const ok=okDocs().length,bad=docs.filter(d=>d.err).length;
+  doneFlag=true;document.title='✅ 변환 완료 · '+TITLE;
+  if(!$('oNotify').checked)return;
+  beep();
+  try{if(window.Notification&&Notification.permission==='granted')new Notification('마크다운 변환 완료',{body:ok+'개 완료'+(bad?' · '+bad+'개 오류':''),tag:'md-done'})}catch{}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&doneFlag){doneFlag=false;document.title=TITLE}});
 
 refresh();
 }
